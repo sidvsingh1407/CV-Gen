@@ -5,6 +5,10 @@ import FitReportPage from '../page'
 import { fitApi, jdApi, ApiError } from '@/lib/api/client'
 import userEvent from '@testing-library/user-event'
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}))
+
 vi.mock('@/lib/api/client', async () => {
   const actual = await vi.importActual('@/lib/api/client')
   return {

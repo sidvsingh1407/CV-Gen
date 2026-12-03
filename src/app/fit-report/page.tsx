@@ -1,23 +1,30 @@
 'use client'
 
 import { useState } from 'react'
-import { fitApi, ApiError, jdApi } from '@/lib/api/client'
+import { useRouter } from 'next/navigation'
+import { fitApi, ApiError, jdApi, cvApi } from '@/lib/api/client'
 import type { FitScoreResult } from '@/lib/schemas/fitScore'
 import type { FitDecision } from '@/lib/schemas/fitDecision'
 
+type ScoreResponse = FitScoreResult & { runId?: string }
+
 export default function FitReportPage() {
+  const router = useRouter()
   const [jdText, setJdText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<FitScoreResult | null>(null)
+  const [result, setResult] = useState<ScoreResponse | null>(null)
+  const [runId, setRunId] = useState<string | null>(null)
   const [decision, setDecision] = useState<FitDecision>('undecided')
   const [decisionNote, setDecisionNote] = useState('')
   const [savingDecision, setSavingDecision] = useState(false)
   const [decisionSaved, setDecisionSaved] = useState(false)
+  const [generatingDraft, setGeneratingDraft] = useState(false)
 
   const handleScore = async () => {
     setError(null)
     setResult(null)
+    setRunId(null)
     setDecision('undecided')
     setDecisionNote('')
     setDecisionSaved(false)
@@ -31,9 +38,12 @@ export default function FitReportPage() {
     try {
       // For this workflow, first parse the JD
       const jdParsed = await jdApi.parseJd(jdText)
-      // Then score it
-      const data = await fitApi.scoreFit(jdParsed)
+      // Then score it (persisting Run + FitResult)
+      const data = (await fitApi.scoreFit(jdParsed, jdText)) as ScoreResponse
       setResult(data)
+      if (data?.runId) {
+        setRunId(data.runId)
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message)
@@ -50,7 +60,10 @@ export default function FitReportPage() {
     setSavingDecision(true)
     setDecisionSaved(false)
     try {
-      await fitApi.recordDecision({ decision, note: decisionNote })
+      const payload = runId
+        ? { runId, decision, note: decisionNote }
+        : { decision, note: decisionNote }
+      await fitApi.recordDecision(payload)
       setDecisionSaved(true)
     } catch (err) {
       if (err instanceof ApiError) {
@@ -60,6 +73,24 @@ export default function FitReportPage() {
       }
     } finally {
       setSavingDecision(false)
+    }
+  }
+
+  const handleGenerateDraft = async () => {
+    if (!runId) return
+    setError(null)
+    setGeneratingDraft(true)
+    try {
+      await cvApi.generateDraft(runId)
+      router.push(`/cv/editor?runId=${runId}`)
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.message)
+      } else {
+        setError('Failed to generate CV draft.')
+      }
+    } finally {
+      setGeneratingDraft(false)
     }
   }
 
@@ -341,7 +372,7 @@ export default function FitReportPage() {
                 />
               </div>
 
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 flex-wrap">
                 <button
                   onClick={handleSaveDecision}
                   disabled={savingDecision}
@@ -353,6 +384,15 @@ export default function FitReportPage() {
                   <span className="text-green-700 text-sm font-medium bg-green-50 px-3 py-1 rounded border border-green-200">
                     Decision saved successfully!
                   </span>
+                )}
+                {decisionSaved && decision === 'proceed' && runId && (
+                  <button
+                    onClick={handleGenerateDraft}
+                    disabled={generatingDraft}
+                    className="px-6 py-2 bg-green-600 hover:bg-green-700 text-white font-medium rounded transition-colors disabled:opacity-50"
+                  >
+                    {generatingDraft ? 'Generating CV...' : 'Generate CV Draft'}
+                  </button>
                 )}
               </div>
             </div>

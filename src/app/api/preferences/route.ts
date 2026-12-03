@@ -5,18 +5,12 @@ import {
   PreferencesServiceError,
 } from '@/lib/services/preferences'
 import { updatePreferencesSchema } from '@/lib/schemas/preferences'
+import { getAuthenticatedUserId } from '@/lib/auth/session'
 import { z } from 'zod'
-
-// We will mock the authenticated user context for now
-// until actual authentication is implemented, as requested by the test/review.
-// Note: As per instructions we are returning 401, but the structure is here to enable future auth.
-const getAuthenticatedUserId = () => {
-  return null
-}
 
 export async function GET() {
   try {
-    const userId = getAuthenticatedUserId()
+    const userId = await getAuthenticatedUserId()
     if (!userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
@@ -30,7 +24,7 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   try {
-    const userId = getAuthenticatedUserId()
+    const userId = await getAuthenticatedUserId()
     if (!userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }

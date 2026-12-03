@@ -1,68 +1,78 @@
-import { NextResponse } from 'next/server';
-import { z } from 'zod';
-import { renderRequestSchema } from '@/lib/services/render/types';
-import { renderDocument } from '@/lib/services/render';
-import { runFactCheck } from '@/lib/services/factCheck';
+import { NextResponse } from 'next/server'
+import { z } from 'zod'
+import { requireAuthenticatedUserId } from '@/lib/auth/session'
+import { renderDocument } from '@/lib/services/render'
+import { LibreOfficeBusyError } from '@/lib/services/render/pdf'
+import { PdfIntegrityError } from '@/lib/services/render/verify'
+import { RunServiceError, verifyAndLoadVersionForExport } from '@/lib/services/runs'
 
-// Match existing API protected boundary pattern
-const isAuthenticated = false;
+const exportRequestSchema = z.object({
+  runId: z.string().uuid(),
+  cvVersionId: z.string().uuid(),
+  format: z.enum(['docx', 'pdf']),
+})
 
 export async function POST(req: Request) {
-  if (!isAuthenticated) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  const authResult = await requireAuthenticatedUserId()
+  if (authResult.errorResponse) return authResult.errorResponse
 
   try {
-    const body = await req.json();
-    const parsedRequest = renderRequestSchema.parse(body);
+    const body = await req.json()
+    const parsedRequest = exportRequestSchema.parse(body)
 
-    // Run fact check server-side to ensure draft hasn't been maliciously modified.
-    // In a real environment, we'd fetch profileEntries using the authenticated userId.
-    // We emulate what fact-check/route.ts does by supplying an empty array.
-    const factCheckResult = runFactCheck({
-      draft: parsedRequest.draft,
-      profileEntries: [], // In prod, fetch from DB
-      preferences: undefined, // Type doesn't match formatting, just pass undefined
-    });
+    const { draft, factCheckResult, lockedFactTexts } = await verifyAndLoadVersionForExport(
+      authResult.userId,
+      parsedRequest.runId,
+      parsedRequest.cvVersionId,
+    )
 
-    if (factCheckResult.status !== 'passed') {
-      return NextResponse.json(
-        {
-          error: 'Export blocked by fact-check result.',
-          status: factCheckResult.status,
-          issues: factCheckResult.issues
-        },
-        { status: 403 }
-      );
-    }
+    const { buffer, contentType, filename } = await renderDocument(
+      { draft, format: parsedRequest.format },
+      factCheckResult,
+      { lockedFactTexts },
+    )
 
-    const { buffer, contentType, filename } = await renderDocument(parsedRequest, factCheckResult);
-
-    // Return the file
-    // Need to convert Node Buffer to standard web Blob/Uint8Array for NextResponse body
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         'Content-Type': contentType,
         'Content-Disposition': `attachment; filename="${filename}"`,
       },
-    });
-
+    })
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         { error: 'Validation Error', details: error.issues },
-        { status: 400 }
-      );
+        { status: 400 },
+      )
     }
 
-    const errorMessage = error instanceof Error ? error.message : 'Failed to export document';
+    if (error instanceof RunServiceError) {
+      if (error.code === 'NOT_FOUND') {
+        return NextResponse.json({ error: error.message }, { status: 404 })
+      }
+      if (error.code === 'FORBIDDEN') {
+        return NextResponse.json({ error: error.message }, { status: 403 })
+      }
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
 
-    // Explicitly handle LibreOffice missing gracefully
+    if (error instanceof PdfIntegrityError) {
+      return NextResponse.json({ error: error.message }, { status: 422 })
+    }
+
+    if (error instanceof LibreOfficeBusyError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: 503, headers: { 'Retry-After': '5' } },
+      )
+    }
+
+    const errorMessage = error instanceof Error ? error.message : 'Failed to export document'
     if (errorMessage.includes('PDF conversion is currently unavailable')) {
-      return NextResponse.json({ error: errorMessage }, { status: 501 }); // 501 Not Implemented
+      return NextResponse.json({ error: errorMessage }, { status: 501 })
     }
 
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    return NextResponse.json({ error: errorMessage }, { status: 500 })
   }
 }

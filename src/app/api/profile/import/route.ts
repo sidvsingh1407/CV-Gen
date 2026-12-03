@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server'
 import { env } from '@/env'
-import pdfParse from 'pdf-parse'
 import * as mammoth from 'mammoth'
 import { parseCvText } from '@/lib/services/cvParser'
+import { extractPdfText } from '@/lib/services/render/pdfText'
+import { requireAuthenticatedUserId } from '@/lib/auth/session'
 
 export async function POST(req: Request) {
-  const isAuthenticated = false // Mock authentication check
-
-  if (!isAuthenticated) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const authResult = await requireAuthenticatedUserId()
+  if (authResult.errorResponse) return authResult.errorResponse
 
   try {
     const formData = await req.formData()
@@ -46,7 +44,7 @@ export async function POST(req: Request) {
         if (buffer.length < 4 || buffer.toString('utf8', 0, 4) !== '%PDF') {
           return NextResponse.json({ error: 'Invalid PDF file' }, { status: 400 })
         }
-        const data = await pdfParse(buffer)
+        const data = await extractPdfText(buffer)
         text = data.text
       } else if (isDocx) {
         if (buffer.length < 4 || buffer.toString('hex', 0, 4) !== '504b0304') {

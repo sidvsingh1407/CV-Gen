@@ -4,9 +4,11 @@ import { Button } from './Button';
 
 export interface ExportControlsProps {
   draft: CvDraftOutput;
+  runId?: string;
+  cvVersionId?: string | null;
 }
 
-export const ExportControls: React.FC<ExportControlsProps> = ({ draft }) => {
+export const ExportControls: React.FC<ExportControlsProps> = ({ draft, runId, cvVersionId }) => {
   const [loadingFormat, setLoadingFormat] = useState<'docx' | 'pdf' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -14,12 +16,16 @@ export const ExportControls: React.FC<ExportControlsProps> = ({ draft }) => {
     setLoadingFormat(format);
     setError(null);
     try {
+      const payload =
+        runId && cvVersionId
+          ? { runId, cvVersionId, format }
+          : { draft, format };
       const res = await fetch('/api/cv/export', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ draft, format }),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
