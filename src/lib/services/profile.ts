@@ -33,7 +33,19 @@ export async function createProfile(userId: string, header: Record<string, unkno
       userId,
       header: (header as Prisma.InputJsonValue) || { fullName: '' },
     },
+    include: {
+      entries: {
+        include: { facts: { orderBy: { createdAt: 'asc' } } },
+        orderBy: { displayOrder: 'asc' },
+      },
+    },
   })
+}
+
+export async function getOrCreateProfile(userId: string) {
+  const existing = await getProfile(userId)
+  if (existing) return existing
+  return await createProfile(userId, { fullName: '' })
 }
 
 export async function updateProfileHeader(userId: string, header: Record<string, unknown>) {
@@ -188,6 +200,11 @@ export async function updateFact(userId: string, factId: string, data: Record<st
     where: { id: factId },
     data: safeData,
   })
+}
+
+export async function getFactsForEntry(userId: string, entryId: string) {
+  const entry = await getEntry(userId, entryId)
+  return entry.facts
 }
 
 export async function deleteFact(userId: string, factId: string) {

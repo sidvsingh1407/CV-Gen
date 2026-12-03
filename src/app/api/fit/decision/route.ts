@@ -1,29 +1,29 @@
 import { NextResponse } from 'next/server'
-import { fitDecisionRecordSchema } from '@/lib/schemas/fitDecision'
 import { z } from 'zod'
+import { requireAuthenticatedUserId } from '@/lib/auth/session'
+import { fitDecisionRecordSchema } from '@/lib/schemas/fitDecision'
+import { recordFitDecision } from '@/lib/services/runs'
+import { handleRouteError } from '@/lib/api/routeHelpers'
 
-const isAuthenticated = false
+const persistedDecisionSchema = fitDecisionRecordSchema.extend({
+  runId: z.string().uuid(),
+})
 
 export async function POST(req: Request) {
-  if (!isAuthenticated) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const authResult = await requireAuthenticatedUserId()
+  if (authResult.errorResponse) return authResult.errorResponse
 
   try {
     const body = await req.json()
-    const decision = fitDecisionRecordSchema.parse(body)
+    const parsed = persistedDecisionSchema.parse(body)
+    const { run, fitResult } = await recordFitDecision(authResult.userId, parsed.runId, {
+      decision: parsed.decision,
+      note: parsed.note,
+      overrideFlag: parsed.overrideFlag,
+    })
 
-    // A real implementation would store this in the db related to the current run
-    // For now, it just succeeds.
-
-    return NextResponse.json({ success: true, decision }, { status: 200 })
+    return NextResponse.json({ success: true, decision: parsed, run, fitResult }, { status: 200 })
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Validation Error', details: error.issues },
-        { status: 400 },
-      )
-    }
-    return NextResponse.json({ error: 'Failed to record decision' }, { status: 500 })
+    return handleRouteError(error, 'Failed to record decision')
   }
 }

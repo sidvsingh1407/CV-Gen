@@ -13,18 +13,31 @@ const normalizeText = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-// A simple deterministic check for numerical mismatch in locked numbers
-// In a real app we might use regex to find numbers in text.
-// For this exact implementation we will just verify if the text is exactly supported if locked.
-const checkNumericalMismatch = (
-  draftText: string,
-  factText: string,
-  isLocked: boolean,
-): boolean => {
-  if (isLocked) {
-    return normalizeText(draftText) !== normalizeText(factText)
+const NUMERIC_TOKEN_REGEX = /[$€£¥]?\d+(?:[.,]\d+)*%?(?:[kKmMbB+])?/g
+
+export function extractNumericTokens(text: string): string[] {
+  const matches = text.match(NUMERIC_TOKEN_REGEX)
+  return matches ? matches.map((m) => m.toLowerCase()) : []
+}
+
+function hasExactNumericTokenMatch(draftText: string, lockedFacts: { text: string }[]): boolean {
+  const expectedCounts = new Map<string, number>()
+  for (const fact of lockedFacts) {
+    for (const token of extractNumericTokens(fact.text)) {
+      expectedCounts.set(token, (expectedCounts.get(token) ?? 0) + 1)
+    }
   }
-  return false
+
+  const actualCounts = new Map<string, number>()
+  for (const token of extractNumericTokens(draftText)) {
+    actualCounts.set(token, (actualCounts.get(token) ?? 0) + 1)
+  }
+
+  if (expectedCounts.size !== actualCounts.size) return false
+  for (const [token, count] of expectedCounts.entries()) {
+    if (actualCounts.get(token) !== count) return false
+  }
+  return true
 }
 
 export type FactCheckInput = {
@@ -185,28 +198,46 @@ export function runFactCheck(input: FactCheckInput): FactCheckResult {
           // - If it combines facts but has extra info, partially supported or unsupported.
 
           let combinedNorm = ''
+          const lockedFacts = foundFacts.filter((f) => f.kind === 'locked_number')
+          if (lockedFacts.length > 0 && !hasExactNumericTokenMatch(item.text, lockedFacts)) {
+            issues.push({
+              id: uuidv4(),
+              draftItemId: item.id,
+              sectionId: section.sectionId,
+              category: 'numerical_mismatch',
+              severity: 'blocking',
+              explanation: 'Locked numerical value or unit does not match source fact.',
+              sourceEntryId: item.sourceEntryId,
+              sourceFactId: lockedFacts[0].id,
+              recommendedAction: 'Restore exact original numerical value and unit.',
+            })
+            blockingIssueCount++
+            hasFactLevelMismatch = true
+          }
+
           for (const f of foundFacts) {
             const fnorm = normalizeText(f.text)
             combinedNorm += ' ' + fnorm
 
-            if (f.kind === 'locked_number' && fnorm !== draftNorm && !draftNorm.includes(fnorm)) {
-              // simplified numerical check: if the draft doesn't contain the locked number text, mismatch.
-              // For a stricter check, if the fact is locked, it might need to match exactly or the number must be present.
-              if (draftNorm !== fnorm) {
-                issues.push({
-                  id: uuidv4(),
-                  draftItemId: item.id,
-                  sectionId: section.sectionId,
-                  category: 'numerical_mismatch',
-                  severity: 'blocking',
-                  explanation: 'Locked numerical fact has been altered.',
-                  sourceEntryId: item.sourceEntryId,
-                  sourceFactId: f.id,
-                  recommendedAction: 'Restore original numerical value.',
-                })
-                blockingIssueCount++
-                hasFactLevelMismatch = true
-              }
+            if (
+              !hasFactLevelMismatch &&
+              f.kind === 'locked_number' &&
+              fnorm !== draftNorm &&
+              !draftNorm.includes(fnorm)
+            ) {
+              issues.push({
+                id: uuidv4(),
+                draftItemId: item.id,
+                sectionId: section.sectionId,
+                category: 'numerical_mismatch',
+                severity: 'blocking',
+                explanation: 'Locked numerical fact has been altered.',
+                sourceEntryId: item.sourceEntryId,
+                sourceFactId: f.id,
+                recommendedAction: 'Restore original numerical value.',
+              })
+              blockingIssueCount++
+              hasFactLevelMismatch = true
             }
           }
           combinedNorm = combinedNorm.trim()

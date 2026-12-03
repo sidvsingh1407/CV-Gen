@@ -1,56 +1,87 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
-import os from 'os';
-import path from 'path';
-import fs from 'fs/promises';
-import { v4 as uuidv4 } from 'uuid';
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import os from 'os'
+import path from 'path'
+import fs from 'fs/promises'
+import { pathToFileURL } from 'url'
+import { v4 as uuidv4 } from 'uuid'
 
-const execFileAsync = promisify(execFile);
+const execFileAsync = promisify(execFile)
+
+const LIBREOFFICE_TIMEOUT_MS = 15_000
+const LIBREOFFICE_MAX_BUFFER_BYTES = 20 * 1024 * 1024
+const MAX_CONCURRENT_CONVERSIONS = 2
+
+let activeConversions = 0
+
+export class LibreOfficeBusyError extends Error {
+  constructor(message = 'PDF converter is temporarily busy. Please retry shortly.') {
+    super(message)
+    this.name = 'LibreOfficeBusyError'
+  }
+}
 
 export async function isLibreOfficeAvailable(): Promise<boolean> {
   try {
-    await execFileAsync('libreoffice', ['--version']);
-    return true;
-  } catch (err) {
-    return false;
+    await execFileAsync('libreoffice', ['--version'], { timeout: 5_000 })
+    return true
+  } catch {
+    return false
   }
 }
 
 export async function convertDocxToPdf(docxBuffer: Buffer): Promise<Buffer> {
-  const isAvailable = await isLibreOfficeAvailable();
+  const isAvailable = await isLibreOfficeAvailable()
   if (!isAvailable) {
-    throw new Error('PDF conversion is currently unavailable in this environment (LibreOffice not found).');
+    throw new Error(
+      'PDF conversion is currently unavailable in this environment (LibreOffice not found).',
+    )
   }
 
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cv-gen-'));
-  const inputFileName = `${uuidv4()}.docx`;
-  const inputFilePath = path.join(tmpDir, inputFileName);
+  if (activeConversions >= MAX_CONCURRENT_CONVERSIONS) {
+    throw new LibreOfficeBusyError()
+  }
+
+  activeConversions++
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cv-gen-'))
+  const loProfileDir = path.join(tmpDir, 'lo-profile')
+  const inputFileName = `${uuidv4()}.docx`
+  const inputFilePath = path.join(tmpDir, inputFileName)
 
   try {
-    await fs.writeFile(inputFilePath, docxBuffer);
+    await fs.mkdir(loProfileDir, { recursive: true })
+    await fs.writeFile(inputFilePath, docxBuffer)
 
-    // Run LibreOffice conversion
-    // libreoffice --headless --convert-to pdf <input> --outdir <dir>
-    await execFileAsync('libreoffice', [
-      '--headless',
-      '--convert-to',
-      'pdf',
-      inputFilePath,
-      '--outdir',
-      tmpDir
-    ]);
+    await execFileAsync(
+      'libreoffice',
+      [
+        `--headless`,
+        `--norestore`,
+        `--nodefault`,
+        `-env:UserInstallation=${pathToFileURL(loProfileDir).href}`,
+        '--convert-to',
+        'pdf',
+        inputFilePath,
+        '--outdir',
+        tmpDir,
+      ],
+      {
+        timeout: LIBREOFFICE_TIMEOUT_MS,
+        maxBuffer: LIBREOFFICE_MAX_BUFFER_BYTES,
+      },
+    )
 
-    const outputFileName = inputFileName.replace('.docx', '.pdf');
-    const outputFilePath = path.join(tmpDir, outputFileName);
+    const outputFileName = inputFileName.replace('.docx', '.pdf')
+    const outputFilePath = path.join(tmpDir, outputFileName)
 
-    const pdfBuffer = await fs.readFile(outputFilePath);
-    return pdfBuffer;
+    const pdfBuffer = await fs.readFile(outputFilePath)
+    return pdfBuffer
   } finally {
-    // Cleanup temporary directory and all files inside
+    activeConversions = Math.max(0, activeConversions - 1)
     try {
-      await fs.rm(tmpDir, { recursive: true, force: true });
+      await fs.rm(tmpDir, { recursive: true, force: true })
     } catch (cleanupErr) {
-      console.error('Failed to clean up temporary directory:', cleanupErr);
+      console.error('Failed to clean up temporary directory:', cleanupErr)
     }
   }
 }

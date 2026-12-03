@@ -162,4 +162,52 @@ describe('Fact Check Service', () => {
     expect(result.issues.length).toBeGreaterThan(0)
     expect(result.issues[0].category).toBe('preference_conflict')
   })
+
+  it('blocks decimal or percentage distortion on locked_number (3.5% -> 35%)', () => {
+    const decimalFact = {
+      id: 'f3-uuid',
+      entryId: 'e1-uuid',
+      text: 'Reduced p99 latency by 3.5%',
+      kind: 'locked_number' as const,
+      evidenceNote: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }
+    const entryWithDecimal = { ...mockEntry, facts: [decimalFact] }
+
+    const distortedDraft = JSON.parse(JSON.stringify(baseDraft))
+    distortedDraft.sections[0].items[0].text = 'Reduced p99 latency by 35%'
+    distortedDraft.sections[0].items[0].sourceFactIds = ['f3-uuid']
+
+    const result = runFactCheck({
+      draft: distortedDraft,
+      profileEntries: [entryWithDecimal],
+    })
+    expect(result.status).toBe('blocked')
+    expect(result.issues[0].category).toBe('numerical_mismatch')
+  })
+
+  it('blocks extra injected numbers in a locked_number bullet', () => {
+    const currencyFact = {
+      id: 'f4-uuid',
+      entryId: 'e1-uuid',
+      text: 'Saved $50k annually',
+      kind: 'locked_number' as const,
+      evidenceNote: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }
+    const entryWithCurrency = { ...mockEntry, facts: [currencyFact] }
+
+    const embellishedDraft = JSON.parse(JSON.stringify(baseDraft))
+    embellishedDraft.sections[0].items[0].text = 'Saved $50k annually across 12 teams'
+    embellishedDraft.sections[0].items[0].sourceFactIds = ['f4-uuid']
+
+    const result = runFactCheck({
+      draft: embellishedDraft,
+      profileEntries: [entryWithCurrency],
+    })
+    expect(result.status).toBe('blocked')
+    expect(result.issues[0].category).toBe('numerical_mismatch')
+  })
 })

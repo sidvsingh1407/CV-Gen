@@ -1,38 +1,41 @@
 import { NextResponse } from 'next/server'
-import { scoreFit } from '@/lib/services/fitScoring'
-import { jdParsedSchema } from '@/lib/schemas/jdParser'
 import { z } from 'zod'
+import { ContextMode } from '@prisma/client'
+import { requireAuthenticatedUserId } from '@/lib/auth/session'
+import { jdParsedSchema } from '@/lib/schemas/jdParser'
+import { createAndScoreRun } from '@/lib/services/runs'
+import { handleRouteError } from '@/lib/api/routeHelpers'
 
-// Match existing API protected boundary pattern
-const isAuthenticated = false
+const fitScoreRequestSchema = z
+  .object({
+    jd: jdParsedSchema.optional(),
+    jdText: z.string().min(1).max(30000).optional(),
+    company: z.string().max(200).optional(),
+    roleTitle: z.string().max(200).optional(),
+    contextMode: z.nativeEnum(ContextMode).optional(),
+    threshold: z.number().int().min(0).max(100).optional(),
+  })
+  .refine((data) => Boolean(data.jd || data.jdText), {
+    message: 'Either jd or jdText is required',
+  })
 
 export async function POST(req: Request) {
-  if (!isAuthenticated) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const authResult = await requireAuthenticatedUserId()
+  if (authResult.errorResponse) return authResult.errorResponse
 
   try {
     const body = await req.json()
-    // The request body must include the parsed JD.
-    // In a real implementation with auth, we'd also retrieve the profile entries and preferences here.
-    // For now, since it's an unauthenticated mock, it's sufficient to parse the input.
-    const jdParsed = jdParsedSchema.parse(body.jd)
+    const parsed = fitScoreRequestSchema.parse(body)
+    const { run, scoreResult } = await createAndScoreRun(authResult.userId, parsed)
 
-    // A real implementation would fetch profileEntries and excludedEntryIds based on userId.
-    const result = scoreFit({
-      jd: jdParsed,
-      profileEntries: [],
-      excludedEntryIds: [],
-    })
-
-    return NextResponse.json(result, { status: 200 })
+    return NextResponse.json(
+      {
+        ...scoreResult,
+        runId: run.id,
+      },
+      { status: 200 },
+    )
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Validation Error', details: error.issues },
-        { status: 400 },
-      )
-    }
-    return NextResponse.json({ error: 'Failed to score fit' }, { status: 500 })
+    return handleRouteError(error, 'Failed to score fit')
   }
 }

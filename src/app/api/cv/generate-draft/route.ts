@@ -1,47 +1,25 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
-import { jdParsedSchema } from '@/lib/schemas/jdParser'
+import { requireAuthenticatedUserId } from '@/lib/auth/session'
 import { cvSelectorOutputSchema } from '@/lib/schemas/cvSelector'
-import { draftHeaderSchema } from '@/lib/schemas/cvDraft'
-import { preferencesSchema } from '@/lib/schemas/preferences'
-import { generateCvDraft } from '@/lib/services/cvWriter'
+import { generateDraftForRun } from '@/lib/services/runs'
+import { handleRouteError } from '@/lib/api/routeHelpers'
 
-const isAuthenticated = false
-
-const requestSchema = z.object({
-  jd: jdParsedSchema,
-  selection: cvSelectorOutputSchema,
-  headerData: draftHeaderSchema.optional(),
-  preferences: preferencesSchema.optional(),
+const generateDraftRequestSchema = z.object({
+  runId: z.string().uuid(),
+  selection: cvSelectorOutputSchema.optional(),
 })
 
 export async function POST(req: Request) {
-  if (!isAuthenticated) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
+  const authResult = await requireAuthenticatedUserId()
+  if (authResult.errorResponse) return authResult.errorResponse
 
   try {
     const body = await req.json()
-    const parsedBody = requestSchema.parse(body)
-
-    // In a real implementation, profileEntries would be fetched securely server-side.
-    // For now, matching the `select-content` route pattern of mocking.
-    const result = generateCvDraft({
-      jd: parsedBody.jd,
-      selection: parsedBody.selection,
-      profileEntries: [], // Fetched server-side normally
-      headerData: parsedBody.headerData,
-      preferences: parsedBody.preferences,
-    })
-
+    const { runId, selection } = generateDraftRequestSchema.parse(body)
+    const result = await generateDraftForRun(authResult.userId, runId, selection)
     return NextResponse.json(result, { status: 200 })
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: 'Validation Error', details: error.issues },
-        { status: 400 },
-      )
-    }
-    return NextResponse.json({ error: 'Failed to generate CV draft' }, { status: 500 })
+    return handleRouteError(error, 'Failed to generate CV draft')
   }
 }

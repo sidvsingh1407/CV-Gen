@@ -7,9 +7,17 @@ import { v4 as uuidv4 } from 'uuid';
 
 export interface CvEditorProps {
   initialDraft: CvDraftOutput;
+  runId?: string;
+  initialCvVersionId?: string | null;
+  initialFactCheckResult?: FactCheckResult | null;
 }
 
-export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
+export const CvEditor: React.FC<CvEditorProps> = ({
+  initialDraft,
+  runId,
+  initialCvVersionId = null,
+  initialFactCheckResult = null,
+}) => {
   const [draft, setDraft] = useState<CvDraftOutput>(initialDraft);
   const [history, setHistory] = useState<CvDraftOutput[]>([initialDraft]);
   const [historyIndex, setHistoryIndex] = useState(0);
@@ -17,7 +25,8 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
   const [hiddenSections, setHiddenSections] = useState<Set<string>>(new Set());
   const [hiddenItems, setHiddenItems] = useState<Set<string>>(new Set());
 
-  const [factCheckResult, setFactCheckResult] = useState<FactCheckResult | null>(null);
+  const [cvVersionId, setCvVersionId] = useState<string | null>(initialCvVersionId);
+  const [factCheckResult, setFactCheckResult] = useState<FactCheckResult | null>(initialFactCheckResult);
   const [isChecking, setIsChecking] = useState(false);
   const [factCheckError, setFactCheckError] = useState<string | null>(null);
 
@@ -53,17 +62,22 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
     setHistoryIndex(newHistory.length - 1);
   };
 
+  const invalidateVerification = () => {
+    setFactCheckResult(null);
+    setCvVersionId(null);
+  };
+
   const updateDraft = (newDraft: CvDraftOutput) => {
     setDraft(newDraft);
     saveHistory(newDraft);
-    setFactCheckResult(null); // Invalidate previous result
+    invalidateVerification(); // Invalidate previous result & export binding
   };
 
   const handleUndo = () => {
     if (historyIndex > 0) {
       setHistoryIndex(historyIndex - 1);
       setDraft(history[historyIndex - 1]);
-      setFactCheckResult(null); // Result might not match the undone state precisely in our simple model
+      invalidateVerification();
     }
   };
 
@@ -71,7 +85,7 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
     if (historyIndex < history.length - 1) {
       setHistoryIndex(historyIndex + 1);
       setDraft(history[historyIndex + 1]);
-      setFactCheckResult(null);
+      invalidateVerification();
     }
   };
 
@@ -99,6 +113,7 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
     if (newHidden.has(sectionId)) newHidden.delete(sectionId);
     else newHidden.add(sectionId);
     setHiddenSections(newHidden);
+    invalidateVerification();
   };
 
   const toggleItemVisibility = (itemId: string) => {
@@ -106,6 +121,7 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
     if (newHidden.has(itemId)) newHidden.delete(itemId);
     else newHidden.add(itemId);
     setHiddenItems(newHidden);
+    invalidateVerification();
   };
 
   const moveSection = (index: number, direction: 'up' | 'down') => {
@@ -154,7 +170,7 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
       const res = await fetch('/api/cv/fact-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ draft: draftToCheck })
+        body: JSON.stringify(runId ? { runId, draft: draftToCheck } : { draft: draftToCheck })
       });
 
       if (!res.ok) {
@@ -166,6 +182,9 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
 
       const result = await res.json();
       setFactCheckResult(result);
+      if (result.cvVersionId) {
+        setCvVersionId(result.cvVersionId);
+      }
     } catch (err: any) {
       setFactCheckError(err.message || "Failed to run fact check.");
     } finally {
@@ -289,7 +308,7 @@ export const CvEditor: React.FC<CvEditorProps> = ({ initialDraft }) => {
         )}
 
         {factCheckResult?.status === 'passed' ? (
-          <ExportControls draft={exportedDraft} />
+          <ExportControls draft={exportedDraft} runId={runId} cvVersionId={cvVersionId} />
         ) : (
           <div className="p-4 bg-gray-100 text-gray-600 rounded text-sm text-center border border-gray-200">
             Export is disabled until the draft passes the fact check. Please review edits and run the fact check.

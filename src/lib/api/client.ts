@@ -73,8 +73,23 @@ export const jdApi = {
 }
 
 export const fitApi = {
-  scoreFit: (jd: unknown) =>
-    fetchApi('/api/fit/score', { method: 'POST', body: JSON.stringify({ jd }) }),
+  scoreFit: (jd: unknown, jdText?: string) =>
+    fetchApi('/api/fit/score', { method: 'POST', body: JSON.stringify({ jd, jdText }) }),
   recordDecision: (data: unknown) =>
     fetchApi('/api/fit/decision', { method: 'POST', body: JSON.stringify(data) }),
+}
+
+export const cvApi = {
+  selectContent: (runId: string) =>
+    fetchApi('/api/cv/select-content', { method: 'POST', body: JSON.stringify({ runId }) }),
+  generateDraft: (runId: string) =>
+    fetchApi('/api/cv/generate-draft', { method: 'POST', body: JSON.stringify({ runId }) }),
+  factCheck: (runId: string, draft: unknown) =>
+    fetchApi('/api/cv/fact-check', { method: 'POST', body: JSON.stringify({ runId, draft }) }),
+}
+
+export const runsApi = {
+  listRuns: () => fetchApi('/api/runs'),
+  getRun: (runId: string) => fetchApi(`/api/runs/${runId}`),
+  retryRun: (runId: string) => fetchApi(`/api/runs/${runId}/retry`, { method: 'POST' }),
 }

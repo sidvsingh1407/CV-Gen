@@ -65,15 +65,60 @@ enum CheckVerdict {
 
 model User {
   id              String         @id @default(uuid()) @db.Uuid
+  name            String?
   email           String         @unique
+  emailVerified   DateTime?      @map("email_verified")
+  image           String?
   dailyRunCount   Int            @default(0) @map("daily_run_count")
   createdAt       DateTime       @default(now()) @map("created_at")
 
+  accounts        Account[]
+  sessions        Session[]
   profile         Profile?
   ruleSettings    RuleSettings?
   runs            Run[]
 
   @@map("users")
+}
+
+model Account {
+  id                String  @id @default(uuid()) @db.Uuid
+  userId            String  @map("user_id") @db.Uuid
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(uuid()) @db.Uuid
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id") @db.Uuid
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
 }
 
 model Profile {
@@ -140,11 +185,13 @@ model Run {
   id              String         @id @default(uuid()) @db.Uuid
   userId          String         @map("user_id") @db.Uuid
   jdText          String         @map("jd_text")
+  jdParsed        Json?          @map("jd_parsed")
   company         String
   roleTitle       String         @map("role_title")
   contextMode     ContextMode    @default(open_market) @map("context_mode")
   threshold       Int
   status          RunStatus      @default(pending)
+  errorMessage    String?        @map("error_message")
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")
 
@@ -165,6 +212,7 @@ model FitResult {
   total              Int
   stabilityFlag      Boolean     @default(false) @map("stability_flag")
   decision           String
+  decisionNote       String?     @map("decision_note")
   overrideFlag       Boolean     @default(false) @map("override_flag")
   createdAt          DateTime    @default(now()) @map("created_at")
 
@@ -176,6 +224,8 @@ model FitResult {
 model CvVersion {
   id              String         @id @default(uuid()) @db.Uuid
   runId           String         @map("run_id") @db.Uuid
+  versionNumber   Int            @default(1) @map("version_number")
+  contentHash     String         @default("") @map("content_hash")
   cv              Json
   source          Source         @default(generated)
   createdAt       DateTime       @default(now()) @map("created_at")
@@ -183,6 +233,7 @@ model CvVersion {
   run             Run            @relation(fields: [runId], references: [id], onDelete: Cascade)
   checkLogs       CheckLog[]
 
+  @@index([runId, createdAt(sort: Desc)])
   @@map("cv_versions")
 }
 
@@ -201,5 +252,6 @@ model CheckLog {
   run             Run            @relation(fields: [runId], references: [id], onDelete: Cascade)
   cvVersion       CvVersion      @relation(fields: [cvVersionId], references: [id], onDelete: Cascade)
 
+  @@index([cvVersionId])
   @@map("check_logs")
 }
